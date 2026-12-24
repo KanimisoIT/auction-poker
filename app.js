@@ -8,7 +8,7 @@
   const SEATS = E.SEATS;
   const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
   /* この版の印。公開するたびに version.json と一緒に上げる */
-  const BUILD = '11';
+  const BUILD = '12';
   const app = document.getElementById('app');
   /* 時刻はサーバーの時計にそろえる(共有のとき、起動時と5分ごとに差を測る) */
   let clockOffset = 0;
@@ -281,8 +281,12 @@
   const ORDER = ['READY', 'FREE', 'ENTRY', 'JUDGED', 'SHOWDOWN', 'AUCTION', 'TALLIED', 'RESULT'];
   const LABEL = { SETUP: '受付', READY: '準備', FREE: '自由時間', ENTRY: 'カード提出', JUDGED: '判定済み', SHOWDOWN: 'SHOWDOWN', AUCTION: 'オークション', TALLIED: '集計済み', RESULT: '落札結果', FINAL: '最終結果' };
   const PRESS = { SETUP: 'ゲームを始める', READY: '自由時間を始める', JUDGED: 'SHOWDOWNを公開', SHOWDOWN: 'オークションを始める', TALLIED: '落札結果を公開' };
+  /* 最終結果のあと、会場画面に横のメインビジュアルを映しているか(段は最終結果のまま、印 closing で持つ) */
+  const closingOn = (g) => !!g && g.phase === 'FINAL' && !!g.closing;
+  const phaseName = (g) => LABEL[g.phase] + (closingOn(g) ? ' · メインビジュアル' : '');
   function pressLabel(g) {
     if (g.phase === 'RESULT') return g.round < 4 ? 'ラウンド' + (g.round + 1) + 'へ進む' : '最終結果を公開';
+    if (g.phase === 'FINAL') return closingOn(g) ? null : 'メインビジュアルを映す';
     return PRESS[g.phase] || null;
   }
   function cue(g) {
@@ -302,7 +306,9 @@
       case 'AUCTION': return { mc: 'オークションタイムです。' + min(C.auctionMs) + '分間。入札は1回だけ、合計は所持チップまでです。この間のチップの受け渡しは禁止です。', staff: 'チップの受け渡しがないか見る。' };
       case 'TALLIED': return { mc: '集計が終わりました。落札結果を発表します。', staff: 'GM: 「入札」と「払い出し」を確かめてから、一覧をワンペアから順に読み上げる。読み終えたら「落札結果を公開」を押す。' };
       case 'RESULT': return { mc: '落札結果の一覧です。', staff: '払い出し表どおりに、チップを渡す・回収する。プレイヤーの画面にも各自の額が出ている。' };
-      case 'FINAL': return { mc: '最終結果です。', staff: '実物のチップで上位の枚数を確かめる。' };
+      case 'FINAL': return closingOn(g)
+        ? { mc: '最後に、メインビジュアルの前で写真撮影をします。', staff: '会場画面はメインビジュアル。撮影を案内する。表に戻すときは「最終結果の表に戻す」を押す。' }
+        : { mc: '最終結果です。', staff: '実物のチップで上位の枚数を確かめる。発表が終わったら「メインビジュアルを映す」を押して、写真撮影へ。' };
       default: return { mc: '', staff: '' };
     }
   }
@@ -443,13 +449,22 @@
       if (g.round < 4) { g.round += 1; setPhase(g, 'READY', { timerEndsAt: null, freeStartedAt: null }); }
       else {
         g.final = finalOf(g);
+        g.closing = false;
         setPhase(g, 'FINAL', { timerEndsAt: null });
       }
       await Store.setGame(g);
     },
+    /* 最終結果のあと、会場画面に横のメインビジュアルを映す・表に戻す(段は最終結果のまま。プレイヤーの画面は変えない) */
+    async setClosing(on) {
+      const g = clone(G());
+      if (g.phase !== 'FINAL' || closingOn(g) === on) return;
+      g.closing = on;
+      log(g, on ? '会場画面にメインビジュアルを映す' : '会場画面を最終結果の表に戻す');
+      await Store.setGame(g);
+    },
     async advance() {
       const g = G();
-      const m = { SETUP: act.startGame, READY: act.startFree, JUDGED: act.showShowdown, SHOWDOWN: act.startAuction, TALLIED: act.showResult, RESULT: act.nextRound };
+      const m = { SETUP: act.startGame, READY: act.startFree, JUDGED: act.showShowdown, SHOWDOWN: act.startAuction, TALLIED: act.showResult, RESULT: act.nextRound, FINAL: () => act.setClosing(true) };
       if (m[g.phase]) await m[g.phase]();
     },
     async extend() { const g = clone(G()); if (!g.timerEndsAt) return; g.timerEndsAt = Math.max(g.timerEndsAt, now()) + 60000; log(g, '時計を1分延長'); await Store.setGame(g); },
@@ -462,7 +477,8 @@
     async back() {
       const g = clone(G());
       const i = ORDER.indexOf(g.phase);
-      if (g.phase === 'FINAL') { g.phase = 'RESULT'; delete g.final; }
+      if (closingOn(g)) g.closing = false;   // メインビジュアルからは、まず最終結果の表に戻す
+      else if (g.phase === 'FINAL') { g.phase = 'RESULT'; delete g.final; delete g.closing; }
       else if (i > 0) {
         const prev = ORDER[i - 1];
         const extra = {};
@@ -589,6 +605,29 @@
   /* ================= 画面の切り替え ================= */
   function route() { const h = (location.hash || '').replace('#', ''); return ['gm', 'display', 'play'].includes(h) ? h : 'home'; }
   let lastView = null, lastSig = null, pending = false, rafId = 0;
+  /* 終幕のビジュアル(会場画面): 最終結果のあとにGMが映す横のメインビジュアル。
+     #app の外に一枚だけ置き、描き直しでは作り直さない。会場画面を開いた時点で読み込みを始め、読めてから映す。
+     読めないときは最終結果の表のままにして、10秒おきに取り直す */
+  const curtain = { el: null, ok: false, tries: 0 };
+  function loadCurtain() { curtain.el.firstChild.src = 'mv-wide.jpg?b=' + BUILD + (curtain.tries ? '&r=' + curtain.tries : ''); }
+  function syncCurtain(v) {
+    if (v === 'display' && !curtain.el) {
+      const el = document.createElement('div');
+      const img = new Image();
+      el.id = 'curtain';
+      img.alt = 'THE AUCTION POKER';
+      img.onload = () => { curtain.ok = true; syncCurtain(route()); };
+      img.onerror = () => { curtain.ok = false; curtain.tries += 1; setTimeout(loadCurtain, 10000); };
+      el.appendChild(img);
+      document.body.appendChild(el);
+      curtain.el = el;
+      loadCurtain();
+    }
+    if (!curtain.el) return;
+    const on = v === 'display' && closingOn(G()) && curtain.ok;
+    curtain.el.classList.toggle('on', on);
+    curtain.el.setAttribute('aria-hidden', String(!on));
+  }
   /* 同期の帯: 購読が止まったとき、または保存が8秒たっても届かないとき */
   function syncBadText() {
     if (Store.kind !== 'shared') return '';
@@ -614,6 +653,7 @@
   function render(force) {
     const v = route();
     document.body.dataset.view = v;
+    syncCurtain(v);
     if (Store.kind === 'pending') { app.innerHTML = bootHtml(); return; }
     if (Store.kind === 'error') { app.innerHTML = errorHtml(); return; }
     const a = document.activeElement;
@@ -912,7 +952,7 @@
     }
     const r = g.round;
     const timer = g.timerEndsAt ? '<span class="count num" ' + clockAttr(g) + '></span>' : '';
-    const head = gmTop('<span class="pill brass">' + (r ? 'R' + r + ' · ' : '') + LABEL[g.phase] + '</span>' + (timer ? '<span class="pill">' + timer + '</span>' : '') +
+    const head = gmTop('<span class="pill brass">' + (r ? 'R' + r + ' · ' : '') + phaseName(g) + '</span>' + (timer ? '<span class="pill">' + timer + '</span>' : '') +
       '<span class="pill ' + (g.mode === 'live' ? 'warn' : '') + '">' + (g.mode === 'live' ? '本番' : 'TEST') + (g.fast ? ' · 時計1/10' : '') + '</span><span class="pill">' + (Store.kind === 'shared' ? '共有' : 'この端末だけ') + '</span>' + who);
     const c = cue(g);
     const press = pressLabel(g);
@@ -922,10 +962,12 @@
     if (g.phase === 'ENTRY') { const st = entryStatus(g); note = '提出 <b>' + st.count + '/10</b>。全員そろい、警告がなければ自動でジャッジします。' + (st.alerts.length ? ' <span class="minus">警告があるため止まっています。</span>' : ''); }
     if (g.phase === 'TALLIED') note = '下の一覧をワンペアから順に読み上げてから公開します。スクリーンにはまだ出ていません。';
     if (g.phase === 'RESULT') note = 'スクリーンに同じ一覧が出ています。';
+    if (closingOn(g)) note = '会場画面にメインビジュアルが出ています。プレイヤーの画面は各自の最終結果のままです。';
     const readout = g.phase === 'TALLIED' || g.phase === 'RESULT' ? readoutHtml(g) : '';
     if (g.phase === 'AUCTION') note = '送信 <b>' + bidCount(g) + '/' + bidTargets(g).length + '</b>。全員の入札がそろうか、時計が0:00になると、自動で締め切って集計します(まだ公開しません)。';
     if (press && !Store.readOnly) main = '<button class="btn btn-main btn-big" data-act="advance">' + press + '</button>';
     else if (!press && g.phase !== 'FINAL') main = '<p class="pill">自動で進みます</p>';
+    if (closingOn(g) && !Store.readOnly) main = '<button class="btn" data-act="closingOff">最終結果の表に戻す</button>';
     const steps = '<div class="steps" aria-label="ラウンドの進行">' + ORDER.map((p) => { const i = ORDER.indexOf(p), ci = ORDER.indexOf(g.phase); return '<span class="' + (i < ci ? 'done' : i === ci ? 'cur' : '') + '">' + (PRESS[p] || p === 'RESULT' ? '★' : '') + LABEL[p] + '</span>'; }).join('') + '</div>';
     const nextPh = ORDER[ORDER.indexOf(g.phase) + 1];
     const dealWarn = E.hasDeals() ? '' : '<p class="alert">配札表が読み込まれていません。「設定」のタブで貼ってください。</p>';
@@ -1088,6 +1130,7 @@
     gfast(el) { GUI.fast = el.checked; },
     create(el) { el.disabled = true; act.createGame({ mode: GUI.mode, fast: GUI.mode === 'test' && GUI.fast }); },
     advance(el) { el.disabled = true; act.advance(); },
+    closingOff(el) { el.disabled = true; act.setClosing(false); },
     closeNow() { act.closeNow(); },
     extend() { act.extend(); },
     tab(el) { GUI.tab = el.dataset.v; GUI.chipEdit = null; render(true); },
