@@ -8,7 +8,7 @@
   const SEATS = E.SEATS;
   const SDK = 'https://www.gstatic.com/firebasejs/10.12.2/';
   /* この版の印。公開するたびに version.json と一緒に上げる */
-  const BUILD = '12';
+  const BUILD = '13';
   const app = document.getElementById('app');
   /* 時刻はサーバーの時計にそろえる(共有のとき、起動時と5分ごとに差を測る) */
   let clockOffset = 0;
