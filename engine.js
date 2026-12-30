@@ -228,31 +228,16 @@
   const patternCount = (ids, role) => patternList(ids, role).length;
 
   /* ---------- オークション ---------- */
-  /* 自由記入の役名を役に読む。ひらがな・全角半角・空白・長音の揺れは吸収する。読めない名は null(入札は無効)。
-     照らし方は表との完全一致だけ(似た名前を寄せない)。ファイブカード(同じ数字5枚)は役に無く、読まない */
-  const ROLE_NAMES = {
-    ONE_PAIR: ['ワンペア', '1ペア', 'ペア', 'onepair', '1pair', 'pair'],
-    TWO_PAIR: ['ツーペア', 'ツウペア', '2ペア', 'twopair', '2pair', '2pairs'],
-    THREE: ['スリーカード', 'スリーカーズ', '3カード', 'スリーオブアカインド', 'threecard', 'threecards', 'threeofakind', '3card', '3cards',
-      'スリーオブカインド', 'スリーオブアカインズ', 'スリーオブカインズ', '3オブアカインド', '3オブカインド', 'threeofkind', '3ofakind', '3ofkind',
-      'トリップス', 'トリップ', 'trips', 'セット', 'set'],
-    STRAIGHT: ['ストレート', 'straight'],
-    FLUSH: ['フラッシュ', 'flush'],
-    FULL_HOUSE: ['フルハウス', 'fullhouse'],
-    FOUR: ['フォーカード', 'フォアカード', '4カード', 'フォーオブアカインド', 'fourcard', 'fourcards', 'fourofakind', '4card', '4cards',
-      'フォーオブカインド', 'フォーオブアカインズ', 'フォーオブカインズ', 'フォアオブアカインド', 'フォアオブカインド', '4オブアカインド', '4オブカインド', 'fourofkind', '4ofakind', '4ofkind',
-      'クアッズ', 'クワッズ', 'クアッド', 'クワッド', 'quads', 'quad'],
-    STRAIGHT_FLUSH: ['ストレートフラッシュ', 'straightflush', 'ストフラ'],
-    ROYAL_FLUSH: ['ロイヤルフラッシュ', 'ロイヤルストレートフラッシュ', 'ロイヤル', 'royalflush', 'royalstraightflush', 'royal'],
-    ALL_STAR: ['オールスター', 'オールスターズ', 'allstar', 'allstars']
-  };
+  /* 自由記入の役名を役に読む。役として読むのは、この会場で呼んでいる名前(ROLE_JA。画面とルールブックの表記)だけ。
+     別の呼び名(3カード・スリーオブアカインド・ペア・ロイヤル・英語など)は読まない = null(入札は無効)。
+     同じ名前の書き方の違い(ひらがな・全角半角・空白・長音)だけは吸収する */
   function normRoleName(text) {
     return String(text || '').normalize('NFKC').toLowerCase()
       .replace(/[\u3041-\u3096]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 0x60))
       .replace(/[\s・･\-_.。、,!！?？ー〜~‐−–—「」『』()（）]/g, '');
   }
   const ROLE_INDEX = {};
-  Object.keys(ROLE_NAMES).forEach((k) => ROLE_NAMES[k].forEach((n) => { ROLE_INDEX[normRoleName(n)] = k; }));
+  ROLES.forEach((k) => { ROLE_INDEX[normRoleName(ROLE_JA[k])] = k; });
   function freeTextRole(text, round) {
     const k = ROLE_INDEX[normRoleName(text)];
     if (!k) return null;
